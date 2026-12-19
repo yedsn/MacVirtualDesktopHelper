@@ -6,8 +6,10 @@ trap 'rm -rf "$test_dir"' EXIT
 sources=Sources/MacVirtualDesktopHelper
 if xcrun -f swiftc >/dev/null 2>&1; then
 	SWIFTC=(xcrun swiftc)
+	CLANG=(xcrun clang)
 else
 	SWIFTC=(/Library/Developer/CommandLineTools/usr/bin/swiftc)
+	CLANG=(/Library/Developer/CommandLineTools/usr/bin/clang)
 fi
 "${SWIFTC[@]}" Sources/MacVirtualDesktopHelper/Localization.swift -target arm64-apple-macos13.0 "$sources/RuleStore.swift" "$sources/DesktopRuleMatcher.swift" "$sources/ConfigurationBackup.swift" Tests/RuleStoreTests.swift -o "$test_dir/rules"
 "$test_dir/rules"
@@ -33,3 +35,6 @@ fi
 "$test_dir/window-switcher"
 "${SWIFTC[@]}" Sources/MacVirtualDesktopHelper/Localization.swift -target arm64-apple-macos13.0 "$sources/Models.swift" "$sources/AccessibilityWindowService.swift" Tests/WindowInspectionTests.swift -o "$test_dir/window-inspection"
 "$test_dir/window-inspection"
+"${CLANG[@]}" -target arm64-apple-macos13.0 -fobjc-arc -c Native/SkyLightBridge.m -o "$test_dir/bridge.o"
+"${SWIFTC[@]}" -target arm64-apple-macos13.0 "$sources/Localization.swift" "$sources/Models.swift" "$sources/SkyLightService.swift" Tests/SkyLightServiceTests.swift "$test_dir/bridge.o" -o "$test_dir/skylight"
+"$test_dir/skylight"

@@ -21,7 +21,8 @@ enum SkyLightError: LocalizedError {
 /// This is private API and intentionally isolated from the rest of the prototype.
 final class SkyLightService {
 	private typealias MainConnectionFunction = @convention(c) () -> UInt32
-	private typealias CopyManagedDisplaySpacesFunction = @convention(c) (UInt32) -> CFArray?
+	// dlsym loses the Copy ownership convention. Consume each +1 before bridging.
+	private typealias CopyManagedDisplaySpacesFunction = @convention(c) (UInt32) -> Unmanaged<CFArray>?
 	private typealias SpaceGetTypeFunction = @convention(c) (UInt32, UInt64) -> Int32
 	private typealias CopyWindowsFunction = @convention(c) (
 		UInt32,
@@ -30,8 +31,8 @@ final class SkyLightService {
 		UInt32,
 		UnsafeMutablePointer<UInt64>,
 		UnsafeMutablePointer<UInt64>
-	) -> CFArray?
-	private typealias CopySpacesForWindowsFunction = @convention(c) (UInt32, Int32, CFArray) -> CFArray?
+	) -> Unmanaged<CFArray>?
+	private typealias CopySpacesForWindowsFunction = @convention(c) (UInt32, Int32, CFArray) -> Unmanaged<CFArray>?
 	private typealias MoveWindowsFunction = @convention(c) (UInt32, CFArray, UInt64) -> Void
 
 	private let libraryHandle: UnsafeMutableRawPointer
@@ -42,14 +43,14 @@ final class SkyLightService {
 	private let copySpacesForWindows: CopySpacesForWindowsFunction
 	private let moveWindows: MoveWindowsFunction
 
-	init() throws {
+	init(lookup: (UnsafeMutableRawPointer, String) -> UnsafeMutableRawPointer? = { dlsym($0, $1) }) throws {
 		let path = "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight"
 		guard let handle = dlopen(path, RTLD_NOW) else {
 			throw SkyLightError.unavailable("无法加载 macOS SkyLight 私有框架。")
 		}
 
 		func symbol<T>(_ name: String, as type: T.Type) throws -> T {
-			guard let pointer = dlsym(handle, name) else {
+			guard let pointer = lookup(handle, name) else {
 				throw SkyLightError.unavailable("SkyLight 接口 \(name) 不可用。")
 			}
 			return unsafeBitCast(pointer, to: type)
@@ -65,9 +66,13 @@ final class SkyLightService {
 		connection = mainConnection()
 	}
 
+	private func managedDisplays() -> [[String: Any]] {
+		copyManagedDisplaySpaces(connection)?.takeRetainedValue() as? [[String: Any]] ?? []
+	}
+
 	/// Returns the actual current Space, including transient full-screen Spaces.
 	func currentSpace(displayUUID: String) -> (id: UInt64, isRegular: Bool)? {
-		let displays = copyManagedDisplaySpaces(connection) as? [[String: Any]] ?? []
+		let displays = managedDisplays()
 		let matching = displays.filter { (stringValue($0["Display Identifier"]) ?? "").caseInsensitiveCompare(displayUUID) == .orderedSame }
 		guard let display = matching.count == 1 ? matching.first : (displays.count == 1 ? displays.first : nil),
 			let current = display["Current Space"] as? [String: Any],
@@ -76,7 +81,7 @@ final class SkyLightService {
 	}
 
 	func spaces() -> [DesktopSpace] {
-		let displays = copyManagedDisplaySpaces(connection) as? [[String: Any]] ?? []
+		let displays = managedDisplays()
 		var result: [DesktopSpace] = []
 
 		for (displayIndex, display) in displays.enumerated() {
@@ -199,13 +204,13 @@ final class SkyLightService {
 		var setTags: UInt64 = 0
 		var clearTags: UInt64 = 0
 		let requestedSpaces = [NSNumber(value: spaceID)] as CFArray
-		let ids = copyWindows(connection, 0, requestedSpaces, 0x7, &setTags, &clearTags) as? [NSNumber] ?? []
+		let ids = copyWindows(connection, 0, requestedSpaces, 0x7, &setTags, &clearTags)?.takeRetainedValue() as? [NSNumber] ?? []
 		return ids.map(\.uint32Value)
 	}
 
 	func spaceIDs(for windowID: CGWindowID) -> [UInt64] {
 		let windows = [NSNumber(value: windowID)] as CFArray
-		let ids = copySpacesForWindows(connection, 0x7, windows) as? [NSNumber] ?? []
+		let ids = copySpacesForWindows(connection, 0x7, windows)?.takeRetainedValue() as? [NSNumber] ?? []
 		return ids.map(\.uint64Value)
 	}
 
